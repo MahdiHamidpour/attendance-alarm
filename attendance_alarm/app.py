@@ -61,6 +61,8 @@ class SettingsDialog(QDialog):
         self.pw.setPlaceholderText("بدون تغییر" if get_password(cfg) else "")
         self.work = QTimeEdit(QTime(cfg.work_minutes // 60, cfg.work_minutes % 60))
         self.work.setDisplayFormat("HH:mm")
+        self.latest = QTimeEdit(QTime(cfg.latest_entry_minutes // 60, cfg.latest_entry_minutes % 60))
+        self.latest.setDisplayFormat("HH:mm")
         self.reminders = QLineEdit(", ".join(str(m) for m in cfg.reminders))
         self.reminders.setPlaceholderText("مثلاً 15, 5   (خالی = بدون یادآوری)")
         self.a_sound = QCheckBox("صدا")
@@ -85,6 +87,7 @@ class SettingsDialog(QDialog):
         form.addRow("نام کاربری:", self.user)
         form.addRow("رمز عبور:", self.pw)
         form.addRow("مدت کار روزانه:", self.work)
+        form.addRow("حداکثر ساعت ورود:", self.latest)
         form.addRow("یادآوری قبل از موعد (دقیقه):", self.reminders)
         form.addRow("شکل آلارم:", methods)
         form.addRow("Snooze:", self.snooze)
@@ -118,6 +121,7 @@ class SettingsDialog(QDialog):
         c.api_url = self.url.text().strip() or c.api_url
         c.username = self.user.text().strip()
         c.work_minutes = self.work.time().hour() * 60 + self.work.time().minute()
+        c.latest_entry_minutes = self.latest.time().hour() * 60 + self.latest.time().minute()
         c.reminders = rem
         c.alarm_sound = self.a_sound.isChecked()
         c.alarm_popup = self.a_popup.isChecked()
@@ -141,7 +145,7 @@ class AlarmDialog(QDialog):
     snoozed = Signal()
     dismissed = Signal()
 
-    def __init__(self, entry: str, alarm_at: dt.datetime, snooze_min: int):
+    def __init__(self, entry: str, alarm_at: dt.datetime, snooze_min: int, leave: str = ""):
         super().__init__()
         self.setWindowTitle(TITLE)
         self.setLayoutDirection(Qt.RightToLeft)
@@ -151,6 +155,10 @@ class AlarmDialog(QDialog):
         head.setStyleSheet("font-size: 20px; font-weight: bold;")
         lay.addWidget(head)
         lay.addWidget(QLabel(f"ورود: {fa(entry)}    پایان: {fa(alarm_at)}"))
+        if leave:
+            note = QLabel("⚠️ " + leave)
+            note.setWordWrap(True)
+            lay.addWidget(note)
         row = QHBoxLayout()
         ok = QPushButton("باشه")
         sn = QPushButton(f"{to_fa_digits(snooze_min)} دقیقه دیگر")
@@ -204,12 +212,33 @@ class Controller(QObject):
     def today(self) -> str:
         return dt.date.today().isoformat()
 
+    def latest_entry(self) -> dt.time:
+        m = self.cfg.latest_entry_minutes
+        return dt.time(m // 60, m % 60)
+
     def alarm_time(self) -> dt.datetime | None:
+        """Entry + work time; an entry after the latest allowed time counts from that time."""
         if self.state.date != self.today() or not self.state.entry:
             return None
-        t = parse_time(self.state.entry)
+        t = min(parse_time(self.state.entry), self.latest_entry())
         start = dt.datetime.combine(dt.date.fromisoformat(self.state.date), t)
         return start + dt.timedelta(minutes=self.cfg.work_minutes)
+
+    def leave_minutes(self) -> int:
+        """Minutes of hourly leave needed for a late entry (0 if on time)."""
+        if self.state.date != self.today() or not self.state.entry:
+            return 0
+        day = dt.date.fromisoformat(self.state.date)
+        late = (dt.datetime.combine(day, parse_time(self.state.entry))
+                - dt.datetime.combine(day, self.latest_entry()))
+        return max(0, int(late.total_seconds() // 60))
+
+    def leave_text(self) -> str:
+        m = self.leave_minutes()
+        if not m:
+            return ""
+        return (f"مرخصی ساعتی بگیر: از ساعت {fa(self.latest_entry())} تا {fa(self.state.entry)} "
+                f"(مدت {fmt_minutes(m)})")
 
     def notify(self, title, body, urgent=False):
         system.notify(title, body, urgent, self.tray)
@@ -238,6 +267,8 @@ class Controller(QObject):
             left = int((alarm - now).total_seconds() // 60)
             self.status = (f"ورود {fa(self.state.entry)} | آلارم {fa(alarm)} | "
                            + (f"مانده {fmt_minutes(left + 1)}" if left >= 0 else "تمام شد"))
+            if self.leave_minutes():
+                self.status += f" | مرخصی {fmt_minutes(self.leave_minutes())}"
             total = self.cfg.work_minutes * 60
             progress = 1 - max(0.0, (alarm - now).total_seconds()) / total
             self.tray.setIcon(self._icon(progress))
@@ -297,7 +328,12 @@ class Controller(QObject):
         self.state = DayState(date=self.today(), entry=hhmm)
         self.state.save()
         self.refresh_ui()
-        self.notify(TITLE, f"ورود: {fa(hhmm)} — آلارم برای ساعت {fa(self.alarm_time())} تنظیم شد.")
+        msg = f"ورود: {fa(hhmm)} — آلارم برای ساعت {fa(self.alarm_time())} تنظیم شد."
+        if self.leave_minutes():
+            msg = (f"ورودت ساعت {fa(hhmm)} ثبت شده که بعد از {fa(self.latest_entry())} است.\n"
+                   f"{self.leave_text()}.\n"
+                   f"آلارم از {fa(self.latest_entry())} حساب شد: ساعت {fa(self.alarm_time())}.")
+        self.notify(TITLE, msg, urgent=bool(self.leave_minutes()))
 
     def manual_entry(self):
         text, ok = QInputDialog.getText(None, TITLE, "ساعت ورود امروز (مثلاً 08:30):",
@@ -348,7 +384,7 @@ class Controller(QObject):
             # with a popup: ring until answered; without one: ring a few times
             self.sound.play(None if c.alarm_popup else 4)
         if c.alarm_popup:
-            self.dialog = AlarmDialog(self.state.entry, alarm, c.snooze_minutes)
+            self.dialog = AlarmDialog(self.state.entry, alarm, c.snooze_minutes, self.leave_text())
             self.dialog.dismissed.connect(self.dismiss)
             self.dialog.snoozed.connect(self.snooze)
             self.dialog.show()

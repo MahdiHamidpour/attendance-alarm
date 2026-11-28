@@ -31,6 +31,8 @@ class Config:
     username: str = ""
     perno: str = ""  # personnel number; empty = same as username
     work_minutes: int = 8 * 60 + 45
+    # Latest allowed entry; a later entry is counted from here and needs hourly leave.
+    latest_entry_minutes: int = 9 * 60 + 15
     # Reminders before the alarm (minutes). Notification only.
     reminders: list[int] = field(default_factory=lambda: [5])
     # How the main alarm is delivered. Any combination.
