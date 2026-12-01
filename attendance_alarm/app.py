@@ -297,8 +297,18 @@ class Controller(QObject):
             QDBusServiceWatcher.WatchModeFlag.WatchForRegistration, self)
         self.tray_watcher.serviceRegistered.connect(self.reshow_tray)
 
+    def activate(self):
+        """Launched again from the app list: re-show the icon and report status."""
+        log.info("activated by a second launch")
+        self.reshow_tray()
+        self.refresh_ui()
+        text = self.status
+        if self.leave_text():
+            text += "\n" + self.leave_text()
+        self.notify(TITLE, text)
+
     def reshow_tray(self, *_):
-        log.info("tray host (StatusNotifierWatcher) came back; registering icon again")
+        log.info("registering tray icon again")
         self.tray.hide()
         QTimer.singleShot(1500, self.tray.show)
 

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import logging
 import logging.handlers
 import signal
@@ -32,6 +33,9 @@ def check() -> int:
     return 0
 
 
+INSTANCE_NAME = f"attendance-alarm-{os.getuid()}"
+
+
 def setup_logging() -> None:
     """Log to ~/.config/attendance-alarm/app.log, including unhandled exceptions."""
     handler = logging.handlers.RotatingFileHandler(
@@ -51,16 +55,23 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="attendance-alarm")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--reset", action="store_true")
+    ap.add_argument("--install-desktop", action="store_true",
+                    help="add the launcher to the application list")
     args = ap.parse_args()
 
     if args.check:
         return check()
+    if args.install_desktop:
+        from .system import APP_FILE, install_app_entry
+
+        install_app_entry()
+        print(f"Launcher installed: {APP_FILE}")
+        return 0
     if args.reset:
         DayState().save()
         print("آلارم امروز پاک شد.")
         return 0
 
-    import os
 
     # Wayland does not allow "always on top" windows; XWayland does.
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
@@ -72,6 +83,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName("attendance-alarm")
+    app.setDesktopFileName("attendance-alarm")
     app.setQuitOnLastWindowClosed(False)
     app.setLayoutDirection(Qt.RightToLeft)
 
@@ -92,6 +104,15 @@ def main() -> int:
 
     lock = QLockFile(str(config_dir() / "app.lock"))
     if not lock.tryLock(100):
+        # Already running (e.g. clicked again in the app list): tell that instance.
+        from PySide6.QtNetwork import QLocalSocket
+
+        sock = QLocalSocket()
+        sock.connectToServer(INSTANCE_NAME)
+        if sock.waitForConnected(1000):
+            sock.write(b"activate\n")
+            sock.waitForBytesWritten(1000)
+            sock.disconnectFromServer()
         print("برنامه از قبل در حال اجراست.")
         return 0
 
@@ -101,7 +122,26 @@ def main() -> int:
         log.warning("system tray not available at startup")
         from .system import notify
         notify(TITLE, "System tray در دسترس نیست؛ آلارم کار می‌کند ولی آیکون دیده نمی‌شود.")
-    ctl = Controller(Config.load())
+    cfg = Config.load()
+    from . import system
+    try:
+        system.install_app_entry()           # keep the launcher's paths current
+        system.set_autostart(cfg.autostart)
+    except OSError as e:
+        log.warning("could not write desktop entries: %s", e)
+    ctl = Controller(cfg)
+
+    from PySide6.QtNetwork import QLocalServer
+
+    QLocalServer.removeServer(INSTANCE_NAME)  # stale socket from a crash
+    server = QLocalServer()
+    server.listen(INSTANCE_NAME)
+
+    def on_connection():
+        conn = server.nextPendingConnection()
+        conn.readyRead.connect(lambda: (conn.readAll(), ctl.activate()))
+        conn.disconnected.connect(conn.deleteLater)
+    server.newConnection.connect(on_connection)
     ctl.start()
     code = app.exec()
     log.info("exiting with code %s", code)

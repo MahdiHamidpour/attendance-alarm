@@ -12,32 +12,55 @@ from pathlib import Path
 from .config import config_dir
 
 AUTOSTART_FILE = Path.home() / ".config" / "autostart" / "attendance-alarm.desktop"
+APP_FILE = Path.home() / ".local" / "share" / "applications" / "attendance-alarm.desktop"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+ICON_FILE = PROJECT_DIR / "assets" / "attendance-alarm.svg"
+
+
+def _desktop_entry(autostart: bool) -> str:
+    run = PROJECT_DIR / "run.py"
+    text = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Attendance Alarm\n"
+        "Name[fa]=آلارم ساعت کاری\n"
+        "GenericName=Work hours alarm\n"
+        "Comment=آلارم پایان ساعت کاری از روی ورود ثبت‌شده در Web Kart\n"
+        "Keywords=alarm;attendance;webkart;آلارم;ساعت کاری;ورود;\n"
+        f'Exec="{sys.executable}" "{run}"\n'
+        f"Icon={ICON_FILE}\n"
+        "Terminal=false\n"
+        "Categories=Utility;Clock;\n"
+        "StartupNotify=false\n"
+    )
+    if autostart:
+        text += "X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=15\n"
+    return text
+
+
+def _write_if_changed(path: Path, text: str) -> None:
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def install_app_entry() -> None:
+    """Launcher in the application list (Show Applications)."""
+    _write_if_changed(APP_FILE, _desktop_entry(autostart=False))
 
 
 def set_autostart(enabled: bool) -> None:
     if not enabled:
         AUTOSTART_FILE.unlink(missing_ok=True)
         return
-    AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
-    run = PROJECT_DIR / "run.py"
-    AUTOSTART_FILE.write_text(
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=Attendance Alarm\n"
-        "Comment=آلارم پایان ساعت کاری\n"
-        f'Exec="{sys.executable}" "{run}"\n'
-        "Icon=alarm-symbolic\n"
-        "X-GNOME-Autostart-enabled=true\n"
-        "X-GNOME-Autostart-Delay=15\n",
-        encoding="utf-8",
-    )
+    _write_if_changed(AUTOSTART_FILE, _desktop_entry(autostart=True))
 
 
 def notify(title: str, body: str, urgent: bool = False, tray=None) -> None:
     """System notification via notify-send; falls back to the tray balloon."""
     if shutil.which("notify-send"):
-        cmd = ["notify-send", "-a", "Attendance Alarm", "-i", "alarm-symbolic"]
+        cmd = ["notify-send", "-a", "Attendance Alarm", "-i", str(ICON_FILE)]
         if urgent:
             cmd += ["-u", "critical"]
         try:

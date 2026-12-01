@@ -18,6 +18,8 @@ cd attendance-alarm
 chmod +x install.sh && ./install.sh
 .venv/bin/python run.py
 ```
+بعد از نصب، برنامه با نام **Attendance Alarm** (آیکون ساعت زنگ‌دار) در **Show Applications** هست. اگر برنامه در حال اجرا باشد، کلیک دوباره روی آن آیکون Tray را دوباره نشان می‌دهد و وضعیت را در یک نوتیفیکیشن می‌گوید.
+
 بار اول پنجره تنظیمات باز می‌شود: نام کاربری، رمز، و تیک «اجرا با روشن شدن کامپیوتر» را بزن. این تیک فایل `~/.config/autostart/attendance-alarm.desktop` را می‌سازد.
 
 ## عیب‌یابی

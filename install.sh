@@ -13,6 +13,10 @@ python3 -m venv .venv
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
 
+echo "==> Adding the launcher to the application list"
+.venv/bin/python run.py --install-desktop
+
 echo
-echo "Done. Start it with:   .venv/bin/python run.py"
+echo "Done. Find it in Show Applications as \"Attendance Alarm\", or start it with:"
+echo "  .venv/bin/python run.py"
 echo "Test reading once:     .venv/bin/python run.py --check"
