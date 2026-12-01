@@ -49,6 +49,16 @@ class FetchWorker(QThread):
 
 
 # --------------------------------------------------------------------------- dialogs
+def time_edit(minutes: int) -> QTimeEdit:
+    """HH:mm editor. The direction must be LTR *before* the format is set:
+    in a right-to-left UI Qt otherwise orders the sections as mm:HH."""
+    w = QTimeEdit()
+    w.setLayoutDirection(Qt.LeftToRight)
+    w.setDisplayFormat("HH:mm")
+    w.setTime(QTime(minutes // 60, minutes % 60))
+    return w
+
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg: Config, parent=None):
         super().__init__(parent)
@@ -62,10 +72,8 @@ class SettingsDialog(QDialog):
         self.pw = QLineEdit()
         self.pw.setEchoMode(QLineEdit.Password)
         self.pw.setPlaceholderText("بدون تغییر" if get_password(cfg) else "")
-        self.work = QTimeEdit(QTime(cfg.work_minutes // 60, cfg.work_minutes % 60))
-        self.work.setDisplayFormat("HH:mm")
-        self.latest = QTimeEdit(QTime(cfg.latest_entry_minutes // 60, cfg.latest_entry_minutes % 60))
-        self.latest.setDisplayFormat("HH:mm")
+        self.work = time_edit(cfg.work_minutes)
+        self.latest = time_edit(cfg.latest_entry_minutes)
         self.reminders = QLineEdit(", ".join(str(m) for m in cfg.reminders))
         self.reminders.setPlaceholderText("مثلاً 15, 5   (خالی = بدون یادآوری)")
         self.a_sound = QCheckBox("صدا")
@@ -85,6 +93,10 @@ class SettingsDialog(QDialog):
         self.snooze.setSuffix(" دقیقه")
         self.autostart = QCheckBox("اجرا با روشن شدن کامپیوتر")
         self.autostart.setChecked(cfg.autostart)
+
+        # The dialog is right-to-left; Latin/number fields read better left-to-right.
+        for w in (self.url, self.user, self.pw, self.reminders):
+            w.setLayoutDirection(Qt.LeftToRight)
 
         form.addRow("آدرس API سامانه:", self.url)
         form.addRow("نام کاربری:", self.user)
