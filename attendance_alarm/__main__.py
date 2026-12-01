@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import logging.handlers
+import signal
 import sys
 
 from .config import Config, DayState, config_dir, get_password
@@ -29,6 +32,21 @@ def check() -> int:
     return 0
 
 
+def setup_logging() -> None:
+    """Log to ~/.config/attendance-alarm/app.log, including unhandled exceptions."""
+    handler = logging.handlers.RotatingFileHandler(
+        config_dir() / "app.log", maxBytes=500_000, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+    def hook(exc_type, exc, tb):
+        logging.getLogger("crash").error("unhandled exception", exc_info=(exc_type, exc, tb))
+        sys.__excepthook__(exc_type, exc, tb)
+    sys.excepthook = hook
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="attendance-alarm")
     ap.add_argument("--check", action="store_true")
@@ -48,7 +66,7 @@ def main() -> int:
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
     from PySide6.QtCore import QLockFile, Qt
-    from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
+    from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
     from .app import TITLE, Controller
 
@@ -57,17 +75,37 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setLayoutDirection(Qt.RightToLeft)
 
+    setup_logging()
+    log = logging.getLogger("main")
+
+    # Closing the terminal it was started from must not kill the app.
+    signal.signal(signal.SIGHUP, lambda *_: log.info("SIGHUP ignored (terminal closed?)"))
+    def on_term(signum, _frame):
+        log.info("received signal %s, quitting", signal.Signals(signum).name)
+        app.quit()
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+    from PySide6.QtCore import QTimer
+    wake = QTimer()  # lets Python run its signal handlers while Qt's loop is idle
+    wake.start(500)
+    wake.timeout.connect(lambda: None)
+
     lock = QLockFile(str(config_dir() / "app.lock"))
     if not lock.tryLock(100):
         print("برنامه از قبل در حال اجراست.")
         return 0
 
+    log.info("started (pid %d)", os.getpid())
     if not QSystemTrayIcon.isSystemTrayAvailable():
-        QMessageBox.warning(None, TITLE, "System tray در دسترس نیست؛ آلارم کار می‌کند ولی "
-                                         "آیکون نمایش داده نمی‌شود.")
+        # Not a modal box: at login the panel may simply not be up yet.
+        log.warning("system tray not available at startup")
+        from .system import notify
+        notify(TITLE, "System tray در دسترس نیست؛ آلارم کار می‌کند ولی آیکون دیده نمی‌شود.")
     ctl = Controller(Config.load())
     ctl.start()
-    return app.exec()
+    code = app.exec()
+    log.info("exiting with code %s", code)
+    return code
 
 
 if __name__ == "__main__":

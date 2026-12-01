@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 
 from PySide6.QtCore import QObject, QThread, QTime, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
@@ -15,6 +16,8 @@ from . import system
 from .config import Config, DayState, get_password, set_password
 from .parsing import find_first_entry, parse_time, to_ascii_digits, to_fa_digits, today_jalali
 from .api import LoginError, fetch_rows
+
+log = logging.getLogger(__name__)
 
 TITLE = "آلارم ساعت کاری"
 
@@ -203,6 +206,7 @@ class Controller(QObject):
         self.tray.setToolTip(TITLE)
         self.tray.setIcon(self._icon(None))
         self.tray.show()
+        self._watch_tray_host()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -278,6 +282,26 @@ class Controller(QObject):
         self.tray.setToolTip(f"{TITLE}\n{self.status}")
 
     # ---- startup / fetching
+    def _watch_tray_host(self):
+        """GNOME's AppIndicator extension is switched off while the screen is locked and
+        back on at unlock; the icon then has to be registered again or it disappears."""
+        try:
+            from PySide6.QtDBus import QDBusConnection, QDBusServiceWatcher
+        except ImportError:
+            return
+        bus = QDBusConnection.sessionBus()
+        if not bus.isConnected():
+            return
+        self.tray_watcher = QDBusServiceWatcher(
+            "org.kde.StatusNotifierWatcher", bus,
+            QDBusServiceWatcher.WatchModeFlag.WatchForRegistration, self)
+        self.tray_watcher.serviceRegistered.connect(self.reshow_tray)
+
+    def reshow_tray(self, *_):
+        log.info("tray host (StatusNotifierWatcher) came back; registering icon again")
+        self.tray.hide()
+        QTimer.singleShot(1500, self.tray.show)
+
     def start(self):
         if not self.cfg.username or not get_password(self.cfg):
             if not self.open_settings():
@@ -307,6 +331,7 @@ class Controller(QObject):
         self.worker.start()
 
     def on_rows(self, rows):
+        log.info("fetched %d row(s)", len(rows))
         entry = find_first_entry(rows, today_jalali())
         if entry is None:
             self.status = "ورود امروز در سامانه ثبت نشده"
@@ -316,6 +341,7 @@ class Controller(QObject):
         self.set_entry(entry.strftime("%H:%M"))
 
     def on_failed(self, msg, is_login):
+        log.warning("fetch failed: %s", msg)
         self.status = "خطا: " + msg
         self.refresh_ui()
         self.notify(TITLE, msg + ("\nاز منوی برنامه، تنظیمات را باز کن." if is_login else ""),
@@ -375,6 +401,7 @@ class Controller(QObject):
         self.refresh_ui()
 
     def fire(self, alarm: dt.datetime):
+        log.info("alarm firing (alarm time %s)", alarm)
         self.firing = True
         c = self.cfg
         if c.alarm_notification:
